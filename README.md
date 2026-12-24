@@ -121,4 +121,4 @@ What it cannot do:
 
 False alarms are the most useful thing you can report: open an issue with the smallest test that shows it. See [CONTRIBUTING.md](CONTRIBUTING.md). For security problems, see [SECURITY.md](SECURITY.md).
 
-[Apache License 2.0](LICENSE).
+[MIT](LICENSE).

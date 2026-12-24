@@ -25,6 +25,6 @@ What we hold to:
 
 A new rule has to be about whether a test *can* fail. Style, naming and structure belong in a linter.
 
-By opening a pull request you agree that your contribution is licensed under the Apache License 2.0, as section 5 of the license says.
+By opening a pull request you agree that your contribution is licensed under the MIT License, like the rest of the project.
 
 We are a small team and read issues about once a week.

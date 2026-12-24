@@ -9,17 +9,42 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ${{ matrix.os }}
+  linux:
+    # While this repository is private, Linux runs on Jog. Once it is public,
+    # Linux runs on GitHub's machines too, which cost nothing there and are
+    # safe for pull requests from forks.
+    runs-on: ${{ github.event.repository.private && 'jog' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, node: 20, python: '3.9' }
-          - { os: ubuntu-latest, node: 22, python: '3.12' }
-          - { os: ubuntu-latest, node: 24, python: '3.14' }
-          - { os: macos-latest, node: 24, python: '3.14' }
-          - { os: windows-latest, node: 24, python: '3.14' }
+          - { node: 20, python: '3.9' }
+          - { node: 22, python: '3.12' }
+          - { node: 24, python: '3.14' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run check
+
+  other-systems:
+    # macOS and Windows, on GitHub's machines, once the repository is public.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        node: [24]
+        python: ['3.14']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

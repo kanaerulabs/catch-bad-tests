@@ -2,7 +2,7 @@
   "name": "can-it-fail",
   "version": "0.1.0",
   "description": "Finds tests that pass whatever the code does. For JavaScript, TypeScript and Python.",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "keywords": [
     "testing",
     "test-quality",
@@ -23,7 +23,6 @@
     "!**/__pycache__",
     "docs",
     "LICENSE",
-    "NOTICE",
     "README.md",
     "CHANGELOG.md"
   ],
