@@ -135,7 +135,7 @@ test('does not take a request sent to a mock for an echo of its reply', () => {
 test('leaves the coupling rules off until asked', () => {
   const files = { 'a.test.ts': "it('wires it', () => { expect(readFileSync('src/index.ts', 'utf8')).toMatch(/token/); expect((cart as any).sum()).toBe(1); });" };
   assert.equal(audit(files).status, 0);
-  assert.deepEqual(audit(files, '--coupling').findings.map((f) => f.rule), ['private-access', 'source-text']);
+  assert.deepEqual(audit(files, '--all').findings.map((f) => f.rule), ['private-access', 'source-text']);
 });
 
 test('counts a Python check that is handed to a decorator, or shared as a class attribute', () => {

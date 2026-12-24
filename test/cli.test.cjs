@@ -89,7 +89,7 @@ test('--changed audits committed, uncommitted, renamed and new tests, and nothin
 });
 
 test('an allowance needs a known rule and a reason, and covers only its test', () => {
-  const marked = (note) => `it('a', () => {\n  // can-it-fail: ${note}\n  save();\n});\n${EMPTY}`;
+  const marked = (note) => `it('a', () => {\n  // catch-bad-tests: ${note}\n  save();\n});\n${EMPTY}`;
   const lines = (note) => audit({ 'a.test.ts': marked(note) }).findings.map((f) => f.line);
   assert.deepEqual(lines('allow zero-assertion -- the compiler is the check here'), [5]);
   assert.deepEqual(lines('allow zero-assertion — the compiler is the check here'), [5]);
@@ -98,7 +98,7 @@ test('an allowance needs a known rule and a reason, and covers only its test', (
   assert.deepEqual(lines('allow zero-assertion'), [1, 5]);
   const { notes } = audit({ 'a.test.ts': marked('allow no-such-rule -- the compiler is the check') });
   assert.match(notes[0], /no such rule/);
-  const python = audit({ 'test_a.py': '# can-it-fail: allow zero-assertion -- importing is the check\ndef test_import():\n    import app\n' });
+  const python = audit({ 'test_a.py': '# catch-bad-tests: allow zero-assertion -- importing is the check\ndef test_import():\n    import app\n' });
   assert.equal(python.status, 0);
   assert.equal(python.allowed, 1);
 });
@@ -118,7 +118,7 @@ test('prints for people, for machines and for GitHub', () => {
 test('never runs or imports the code it reads', () => {
   const trap = (file) => `require('fs').writeFileSync(${JSON.stringify(file)}, '');\n`;
   inProject({ 'json.py': 'open("ran", "w")\n', 'conftest.py': 'open("ran", "w")\n', 'a.test.js': `${trap('ran')}${FULL}`, 'test_a.py': 'open("ran", "w")\ndef test_a():\n    assert load()\n' }, (root) => {
-    const bin = path.join(__dirname, '../bin/can-it-fail.cjs');
+    const bin = path.join(__dirname, '../bin/catch-bad-tests.cjs');
     const { status } = spawnSync(process.execPath, [bin], { cwd: root });
     assert.equal(status, 0);
     assert.equal(fs.existsSync(path.join(root, 'ran')), false);

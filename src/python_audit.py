@@ -1,7 +1,6 @@
 """Audits Python tests on the standard library's `ast`.
 
-Run by cli.cjs with `{"root": ..., "files": [...], "coupling": bool}` on
-stdin; prints `{"findings": [...], "problems": [...]}` in the same shape as
+Run by cli.cjs with `{"root", "files", "setupFiles", "assertions", "coupling"}` on stdin; prints `{"findings": [...], "problems": [...]}` in the same shape as
 auditJavaScript. javascript.cjs is the JavaScript half and explains
 why both read syntax trees. Needs Python 3.8 or later and nothing else.
 """
@@ -12,6 +11,12 @@ import os
 import re
 import sys
 import threading
+
+# cli.cjs starts Python with -I, which leaves this folder off the path.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from python_patterns import audit_patterns  # noqa: E402
 
 CODE_FILE = re.compile(r"\.(?:tsx?|jsx?|mjs|cjs|py)$")
 FIXTURE_PATH = re.compile(r"(?:^|[\\/])(?:fixtures?|__fixtures__|testdata|test-data)[\\/]")
@@ -1231,9 +1236,19 @@ def main():
     findings, problems = [], []
     for rel in request["files"]:
         try:
-            findings += audit_py(rel, project.read(rel), project, request.get("coupling", False))
+            text = project.read(rel)
+            if request["assertions"]:
+                findings += audit_py(rel, text, project, request["coupling"])
+            findings += audit_patterns(rel, text, project)
         except AuditError as error:
             problems.append({"file": rel, "message": str(error)})
+        except SyntaxError as error:
+            problems.append({"file": rel, "message": "cannot parse %s:%s: %s" % (rel, error.lineno, error.msg)})
+    for rel in request.get("setupFiles", ()):
+        try:
+            findings += audit_patterns(rel, project.read(rel), project, is_setup=True)
+        except (AuditError, SyntaxError):
+            pass  # not a test, so nothing is claimed about it
     json.dump({"findings": findings, "problems": problems}, sys.stdout)
 
 

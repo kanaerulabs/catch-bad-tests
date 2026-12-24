@@ -13,7 +13,7 @@ let notJudged = [];
 
 /** All rules on, over sample files. */
 function check(files) {
-  const { status, findings, unclear } = audit(files, '--coupling', ...Object.keys(files));
+  const { status, findings, unclear } = audit(files, '--all', ...Object.keys(files));
   notJudged = unclear.map((f) => [f.file, f.line]);
   return { status, findings: findings.map(({ rule, file, line }) => ({ rule, file, line })) };
 }
@@ -1753,7 +1753,7 @@ test('honours an allowance with a reason and ignores one without', () => {
   const annotate = (note) =>
     FIXTURES['placeholder-assertion'].replace(
       '  expect(true)',
-      `  // can-it-fail: allow placeholder-assertion — ${note}\n  expect(true)`,
+      `  // catch-bad-tests: allow placeholder-assertion — ${note}\n  expect(true)`,
     );
   const allowed = annotate('kept as a smoke marker for the loader');
   const bare = annotate('x');

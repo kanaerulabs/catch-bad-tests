@@ -9,6 +9,6 @@ about: A test that is reported and should not be, or the other way round
 
 ```
 
-**What can-it-fail says, and what you expected**
+**What catch-bad-tests says, and what you expected**
 
 **Test runner and version**

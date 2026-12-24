@@ -7,7 +7,7 @@ const { main } = require('../src/cli.cjs');
 
 /** Writes `files` into a new folder and calls `use` with its path. */
 function inProject(files, use) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'can-it-fail-')));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'catch-bad-tests-')));
   try {
     for (const [name, body] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });

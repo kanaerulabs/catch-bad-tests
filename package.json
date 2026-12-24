@@ -1,12 +1,14 @@
 {
-  "name": "can-it-fail",
+  "name": "catch-bad-tests",
   "version": "0.1.0",
-  "description": "Finds tests that pass whatever the code does. For JavaScript, TypeScript and Python.",
+  "description": "Finds tests that cannot fail, fail for no reason, or could touch real data. For JavaScript, TypeScript and Python.",
   "license": "MIT",
   "keywords": [
     "testing",
     "test-quality",
     "assertions",
+    "flaky-tests",
+    "playwright",
     "code-review",
     "ai-generated-code",
     "vitest",
@@ -15,7 +17,7 @@
     "linter"
   ],
   "bin": {
-    "can-it-fail": "bin/can-it-fail.cjs"
+    "catch-bad-tests": "bin/catch-bad-tests.cjs"
   },
   "files": [
     "bin",
@@ -31,7 +33,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "check": "node bin/can-it-fail.cjs"
+    "check": "node bin/catch-bad-tests.cjs"
   },
   "dependencies": {
     "typescript": "~5.9.3"
