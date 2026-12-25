@@ -21,8 +21,11 @@ const COUPLING_RULES = ['source-text', 'private-access'];
 /** These follow a test through the project's helpers, which takes most of the time. */
 const ASSERTION_RULES = ['zero-assertion', 'placeholder-assertion', 'mock-echo', ...COUPLING_RULES];
 
-const JS_TEST = /(?:\.(?:test|spec|cy)\.[cm]?[jt]sx?|[.-]e2e-spec\.[cm]?[jt]sx?|(?:^|\/)__tests__\/.*\.[cm]?[jt]sx?)$/;
+const JS_TEST = /(?:\.(?:test|spec|cy)\.[cm]?[jt]sx?|[.-]e2e-spec\.[cm]?[jt]sx?|[_-](?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test\.[cm]?[jt]sx?|(?:^|\/)__tests__\/.*\.[cm]?[jt]sx?)$/;
 const PY_TEST = /(?:^|\/)(?:test_[^/]*|[^/]*_test|tests)\.py$/;
+/** Mocha and node:test take any file in these folders, helpers too, so its text has to say. */
+const JS_TEST_FOLDER = /^(?:.*\/)?(?:test|tests|spec)\/(?!(?:.*\/)?(?:fixtures?|helpers?|support|utils?|mocks?|data)\/).*\.[cm]?[jt]sx?$/;
+const REGISTERS_TESTS = /^[ \t]*(?:(?:const|await)\s.*)?\b(?:it|test|describe|suite|specify|context)(?:\.\w+)*\s*\(\s*['"`]/m;
 /** Not tests, but where tests are pointed at a database: read for live-database only. */
 const JS_SETUP = /(?:^|\/)(?:jest|vitest|playwright|cypress)[.-](?:[\w.-]*[.-])?(?:setup|config|env)[\w.-]*$|(?:^|\/)(?:tests?|e2e|__tests__|integration)\/(?:[\w-]+\/)*(?:global[-.]?)?(?:setup|env)[\w.-]*$/i;
 const PY_SETUP = /(?:^|\/)conftest\.py$/;
@@ -60,7 +63,7 @@ Rules
 Exit code
   0  nothing found
   1  at least one finding
-  2  something could not be audited, so the result is not complete
+  2  something could not be audited, or there were no tests to audit
 
 Allow one finding, with a reason, on its line, the line above, or in the test:
   // catch-bad-tests: allow zero-assertion -- compiles only; the types are the test
@@ -105,9 +108,19 @@ function filesUnder(root, dir, tracked) {
   return found;
 }
 
-const isTest = (file) => (JS_TEST.test(file) || PY_TEST.test(file)) && !/\.d\.[cm]?ts$/.test(file);
+function isTest(root, file) {
+  if (/\.d\.[cm]?ts$/.test(file)) return false;
+  if (JS_TEST.test(file) || PY_TEST.test(file)) return true;
+  if (!JS_TEST_FOLDER.test(file) || isSetup(file)) return false;
+  try {
+    return REGISTERS_TESTS.test(fs.readFileSync(path.join(root, file), 'utf8'));
+  } catch {
+    return true; // the audit says why it could not be read
+  }
+}
 const isSetup = (file) => (JS_FILE.test(file) && JS_SETUP.test(file)) || PY_SETUP.test(file);
-const isSkipped = (file) => file.split('/').slice(0, -1).some((part) => SKIPPED_DIRS.has(part));
+/** Where git lists the files, a folder called `build` that is in the list is source. */
+const isSkipped = (file, tracked) => file.split('/').slice(0, -1).some((part) => SKIPPED_DIRS.has(part) && !(tracked && /^(?:build|out|coverage)$/.test(part)));
 
 /** The commit this branch left its base at. */
 function mergeBase(root, wanted) {
@@ -136,11 +149,12 @@ function changedFiles(root, wanted) {
 
 /** `*` within a folder, `**` across folders, `?` one character. */
 function globToRegExp(glob) {
+  const folder = /[*?]/.test(glob.split('/').pop()) ? '' : '(?:/.*)?'; // `e2e` means what is in it, too
   const source = glob.replace(/^\.\//, '').replace(/\/$/, '/**')
     .split(/(\*\*\/?|\*|\?)/)
     .map((part) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' })[part] ?? part.replace(/[.+^${}()|[\]\\]/g, '\\$&'))
     .join('');
-  return new RegExp(`^${source}$`);
+  return new RegExp(`^${source}${folder}$`);
 }
 
 function chooseFiles(root, paths, options) {
@@ -150,17 +164,20 @@ function chooseFiles(root, paths, options) {
   if (options.changed) {
     if (!tracked) throw new UsageError('--changed needs a git repository.');
     if (paths.length > 1) throw new UsageError('--changed takes one base, not a list of paths.');
-    files = changedFiles(root, paths[0]).filter((file) => (isTest(file) || isSetup(file)) && !isSkipped(file));
+    files = changedFiles(root, paths[0]).filter((file) => !isSkipped(file, tracked) && (isSetup(file) || isTest(root, file)));
   } else {
     files = [];
     for (const given of paths.length ? paths : ['.']) {
-      const abs = path.resolve(root, given);
-      const stat = fs.statSync(abs, { throwIfNoEntry: false });
+      const stat = fs.statSync(path.resolve(root, given), { throwIfNoEntry: false });
       if (!stat) throw new UsageError(`no such file or folder: ${given}`);
+      // root is a real path, and on macOS /tmp and /var are not.
+      const abs = fs.realpathSync(path.resolve(root, given));
       if (/^\.\.(?:\/|$)/.test(toPosix(path.relative(root, abs)))) throw new UsageError(`${given} is outside ${root}. Run catch-bad-tests from the project's folder.`);
       if (stat.isDirectory()) {
-        const found = filesUnder(root, abs, tracked).filter((file) => (isTest(file) || isSetup(file)) && !isSkipped(toPosix(path.relative(abs, path.join(root, file)))));
-        if (paths.length && !found.some(isTest)) throw new UsageError(`no test files under ${given}`);
+        const found = filesUnder(root, abs, tracked).filter((file) => !isSkipped(toPosix(path.relative(abs, path.join(root, file))), tracked) && (isSetup(file) || isTest(root, file)));
+        const tests = found.filter((file) => isTest(root, file));
+        if (!paths.length && !tests.length) throw new UsageError('no test files here. It looks for names like cart.test.ts, cart_spec.js, test_cart.py and cart.cy.js, and in folders called test, tests, spec and __tests__.');
+        if (paths.length && !tests.length) throw new UsageError(`no test files under ${given}`);
         files.push(...found);
       } else {
         // A file named outright is audited whatever it is called.
@@ -173,15 +190,15 @@ function chooseFiles(root, paths, options) {
   }
   const excluded = (options.exclude ?? []).map(globToRegExp);
   const chosen = [...new Set(files)].filter((file) => !excluded.some((pattern) => pattern.test(file))).sort();
-  const audited = (file) => isTest(file) || named.has(file);
+  const audited = (file) => named.has(file) || isTest(root, file);
   return { files: chosen.filter(audited), setupFiles: chosen.filter((file) => !audited(file)) };
 }
 
 function auditPython(python, request) {
   const script = path.join(__dirname, 'python_audit.py');
   // -I: ignore PYTHON* variables and the current folder, so nothing in the
-  // audited project is imported.
-  const run = spawnSync(python, ['-I', script], { input: JSON.stringify(request), encoding: 'utf8', maxBuffer: 1 << 28 });
+  // audited project is imported. UTF-8 whatever the system's own encoding is.
+  const run = spawnSync(python, ['-I', '-X', 'utf8', script], { input: JSON.stringify(request), encoding: 'utf8', maxBuffer: 1 << 28 });
   if (run.error) {
     throw new UsageError(`Python tests need Python 3.8 or later, and "${python}" could not be started (${run.error.code || run.error.message}). Name one with --python, or leave the Python tests out with --exclude '**/*.py'.`);
   }
@@ -245,9 +262,19 @@ function printText(result, options) {
 const escapeData = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 const escapeProperty = (s) => escapeData(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
 
-function printGithub(result, options) {
-  const lines = result.findings.map((f) => `::${f.severity} file=${escapeProperty(f.file)},line=${f.line},title=${f.rule}::${escapeData(f.message)}`);
-  for (const p of result.problems) lines.push(`::error file=${escapeProperty(p.file)}::${escapeData(p.message)}`);
+/** GitHub places an annotation by the path from the top of the repository. */
+function fromTop(root) {
+  try {
+    return git(root, ['rev-parse', '--show-prefix']).trim();
+  } catch {
+    return '';
+  }
+}
+
+function printGithub(root, result, options) {
+  const top = fromTop(root);
+  const lines = result.findings.map((f) => `::${f.severity} file=${escapeProperty(top + f.file)},line=${f.line},title=${f.rule}::${escapeData(f.message)}`);
+  for (const p of result.problems) lines.push(`::error file=${escapeProperty(top + p.file)}::${escapeData(p.message)}`);
   return `${lines.join('\n')}${lines.length ? '\n' : ''}${printText({ ...result, findings: [], problems: [] }, options).replace(/: 0 findings/, `: ${plural(result.findings.length, 'finding')}`)}`;
 }
 
@@ -313,7 +340,7 @@ function main(argv, { cwd = process.cwd(), stdout = process.stdout, stderr = pro
       problems: [...new Map(parts.flatMap((part) => part.problems).map((problem) => [problem.file, problem])).values()],
     };
     if (options.format === 'json') stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-    else stdout.write(options.format === 'github' ? printGithub(result, options) : printText(result, options));
+    else stdout.write(options.format === 'github' ? printGithub(root, result, options) : printText(result, options));
     if (result.problems.length) return 2;
     return result.findings.length ? 1 : 0;
   } catch (error) {

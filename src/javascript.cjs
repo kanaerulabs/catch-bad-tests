@@ -76,6 +76,19 @@ const WAITS_FOR = /^waitFor(?!Timeout$)(?:[A-Z]|$)/;
 // A callee named like a check whose body cannot be found may assert.
 const MAY_CHECK = /^(?:verify|check|ensure|must|validate|require|compare|match)(?:[A-Z_\d]|$)|^should[A-Z_\d]|(?:Fixture|Scenario|TestCase|Conformance|Suite)$|^(?:run|test)[A-Z]\w*(?:Test|Tests|Case|Cases)$/;
 // A child process that exits non-zero fails the test that started it.
+/** Cypress queries, which retry and then fail the test when nothing matches. */
+const CYPRESS_QUERY = /^(?:contains|get|find(?:All)?(?:By\w+)?|its|url|title|location|hash|getCookie|focused)$/;
+/** Its other commands. Any more are the project's own or a plugin's, and may check something. */
+const CYPRESS_COMMAND = new Set([
+  ...'visit intercept request task exec log viewport wait then wrap within as click dblclick rightclick type clear check uncheck select focus blur'.split(' '),
+  ...'trigger scrollTo scrollIntoView submit reload go clock tick spy stub fixture readFile writeFile session origin screenshot pause debug'.split(' '),
+  ...'clearCookie clearCookies setCookie getCookies getAllCookies clearAllCookies clearLocalStorage clearAllLocalStorage clearAllSessionStorage'.split(' '),
+  ...'window document root each spread invoke end selectFile mount hover filter eq first last parent parents parentsUntil children closest siblings'.split(' '),
+  ...'next nextAll nextUntil prev prevAll prevUntil not shadow press server route env stub should and prompt'.split(' '),
+]);
+/** What a callback-style test calls its first parameter. ava and tap call theirs `t`. */
+const DONE = /^(?:done|cb|callback|next|finish|finished)$/;
+const TIMERS = new Set(['setTimeout', 'setImmediate', 'nextTick', 'queueMicrotask']);
 const RUNS_PROGRAM = /^(?:exec|execFile|spawn|fork)(?:Sync)?$|^execa(?:Sync|Command|CommandSync|Node)?$|^\$$/;
 // A test that says its point is that nothing throws.
 const NO_THROW = /(?:\b(?:not|never|without|no)|n[’']t)\b[^.]{0,40}\b(?:throw(?:s|ing|n)?|crash(?:es|ing)?|err(?:or|ors|oring)?|fail(?:s|ing|ure)?|reject(?:s|ing)?|panic|complain|warn(?:ing|ings)?)\b|\bno-?op\b|\btype-?checks?\b|\bcompiles?\b|\b(?:is |be )?(?:safe|harmless|tolerat\w+|idempotent)\b/i;
@@ -604,7 +617,13 @@ function createAuditor({ ts, root: ROOT, files: FILES, coupling = false }) {
     function isExpectCall(node) {
       if (!ts.isCallExpression(node)) return false;
       const callee = unwrap(node.expression);
-      if (ts.isIdentifier(callee)) return EXPECT_ROOTS.has(callee.text);
+      if (ts.isIdentifier(callee)) {
+        if (EXPECT_ROOTS.has(callee.text)) return true;
+        // `const softly = expect.configure({ soft: true })`
+        const made = unwrap(initOf(callee));
+        const names = made && ts.isCallExpression(made) ? chainNames(made.expression) : [];
+        return names.length === 2 && EXPECT_ROOTS.has(names[0]) && /^(?:configure|extend)$/.test(names[1]);
+      }
       return (
         ts.isPropertyAccessExpression(callee) &&
         EXPECT_WRAPPERS.has(callee.name.text) &&
@@ -630,6 +649,28 @@ function createAuditor({ ts, root: ROOT, files: FILES, coupling = false }) {
       return ts.isPropertyAccessExpression(child) && CHAI_TERMINALS.has(child.name.text);
     }
 
+    /**
+     * `it('fires', (done) => { bus.on('x', () => done()); bus.emit('x'); })`
+     * fails with a timeout when the event never comes, and so checks that it
+     * does. A `done()` in the open, or on a timer, always runs.
+     */
+    function isDone(node) {
+      if (!ts.isIdentifier(node) || !DONE.test(node.text)) return false;
+      const parameter = declOf(node);
+      if (!parameter || node.parent === parameter || !ts.isParameter(parameter)) return false;
+      const fn = parameter.parent;
+      if (fn.parameters[0] !== parameter || !tests.some((t) => t.fn === fn)) return false;
+      const call = node.parent;
+      if (!ts.isCallExpression(call)) return false;
+      const isTimer = (c) => TIMERS.has(chainNames(c.expression).pop());
+      if (call.expression !== node) return !isTimer(call); // `.end(done)`
+      if (call.arguments.length) return true; // `done(error)`
+      for (let p = call.parent; p && p !== fn; p = p.parent) {
+        if (isFunction(p)) return !(ts.isCallExpression(p.parent) && isTimer(p.parent));
+      }
+      return false;
+    }
+
     /** ava/tap's `t`: the first parameter of a test callback, nothing else. */
     function contextParams(fn) {
       if (!tests.some((t) => t.fn === fn)) return new Set();
@@ -644,9 +685,20 @@ function createAuditor({ ts, root: ROOT, files: FILES, coupling = false }) {
       if (ts.isPropertyAccessExpression(node) && node.name.text === 'should' && ts.isPropertyAccessExpression(node.parent)) {
         return true; // chai `x.should.equal(1)`
       }
+      if (isDone(node)) return true;
       if (!ts.isCallExpression(node)) return false;
       const callee = unwrap(node.expression);
       const names = chainNames(callee);
+      // `expect.fail()`, `expect.unreachable()`, and Jasmine's global `fail()`.
+      if (names.length === 2 && EXPECT_ROOTS.has(names[0]) && /^(?:fail|unreachable)$/.test(names[1])) return true;
+      if (names.length === 1 && names[0] === 'fail' && ts.isIdentifier(callee) && !declOf(callee)) return true;
+      if (names[0] === 'cy' && names.length > 1) {
+        // A query whose result goes nowhere is there to check that it finds something.
+        const ends = !(node.parent && ts.isPropertyAccessExpression(node.parent));
+        if (ends && CYPRESS_QUERY.test(names[names.length - 1])) return true;
+        const [first] = node.arguments;
+        if (names[names.length - 1] === 'wait' && first && (ts.isArrayLiteralExpression(first) || (ts.isStringLiteralLike(first) && first.text.startsWith('@')))) return true;
+      }
       // `console.assert` only logs: it never throws, so it cannot fail a test.
       if (names.includes(ASSERT_SEGMENT) && names[0] !== 'console') return true;
       if (ts.isPropertyAccessExpression(callee)) {
@@ -1385,6 +1437,7 @@ function createAuditor({ ts, root: ROOT, files: FILES, coupling = false }) {
         const callee = unwrap(node.expression);
         const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
         if (RUNS_PROGRAM.test(boundName(callee, new Set()) || name)) return 'it runs another program, which may do the checking';
+        if (chainNames(callee)[0] === 'cy' && !CYPRESS_QUERY.test(name) && !CYPRESS_COMMAND.has(name)) return `it calls cy.${name}(), a command of the project or a plugin`;
         if (MAY_CHECK.test(name) && !declarationOf(node)) return `it calls ${name}(), which could not be followed`;
       }
       return null;
@@ -1800,8 +1853,8 @@ function createAuditor({ ts, root: ROOT, files: FILES, coupling = false }) {
     try {
       settled.push({ abs, rel, findings: auditFile(abs, rel).findings() });
     } catch (error) {
-      if (!(error instanceof AuditError)) throw error;
-      problems.push({ file: rel, message: error.message });
+      if (!(error instanceof AuditError || error instanceof RangeError)) throw error;
+      problems.push({ file: rel, message: error instanceof RangeError ? `cannot read ${rel}: its code is nested too deeply` : error.message });
     }
   }
   typesReady = true;

@@ -41,6 +41,8 @@ RUNS_PROGRAM = re.compile(r"^(?:check_call|check_output|run|runpytest\w*|run_pyt
 NO_THROW = re.compile(
     r"(?:\b(?:not|never|without|no|doesnt|dont)|n[’']t)[\W_][^.]{0,40}?(?:raise|throw|crash|err(?:or)?|fail|except|warn|block|hang|deadlock)"
     r"|\bnothing happens\b|\bdoes nothing\b|\bsurvives?\b|\bno-?op\b|\bsmoke\b|\b(?:is |be )?(?:safe|harmless|idempotent)\b", re.I)
+# Browser waits that fail the test when what they wait for never comes.
+WAITS_FOR = re.compile(r"^wait_for(?!_timeout$)(?:_|$)")
 CALL_RECORDS = {"call_args", "call_args_list", "calls", "mock_calls", "method_calls", "call_count", "called", "request", "requests"}
 MOCK_RETURN_KWARGS = {"return_value"}
 # `side_effect=fn` / `x.side_effect = fn`: fn runs only if the double is called.
@@ -303,6 +305,10 @@ def audit_py(rel, text, project, coupling=False, helpers_only=False):
             if ASSERTING_NAME.search(last) and not callees(node):
                 return True
             if len(names) >= 2 and names[-2] == "pytest" and last in ASSERT_RAISERS:
+                return True
+            if names == ["self", "fail"]:
+                return True
+            if names[0] != "asyncio" and len(names) > 1 and not callees(node) and (WAITS_FOR.match(last) or last in ("until", "until_not")):
                 return True
         return False
 
@@ -943,6 +949,17 @@ def audit_py(rel, text, project, coupling=False, helpers_only=False):
         return any(isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and dotted(n.value.func) == ["AssertionError"]
                    for n in ast.walk(test))
 
+    def skipped(test):
+        """Never runs: marked so, or its first statement skips it."""
+        holders = [test, parents.get(test)]
+        for decorator in [d for h in holders if isinstance(h, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for d in h.decorator_list]:
+            if dotted(decorator)[-2:] in (["mark", "skip"], ["unittest", "skip"]) or dotted(decorator) == ["skip"]:
+                return True
+        body = [n for n in test.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
+        first = body[0] if body else None
+        call = first.value if isinstance(first, ast.Expr) else first.exc if isinstance(first, ast.Raise) else None
+        return isinstance(call, ast.Call) and dotted(call.func) in (["pytest", "skip"], ["self", "skipTest"], ["unittest", "SkipTest"], ["SkipTest"])
+
     def describe_empty(test):
         body = [n for n in test.body if not isinstance(n, ast.Pass) and not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
         if not body:
@@ -978,6 +995,8 @@ def audit_py(rel, text, project, coupling=False, helpers_only=False):
             add("placeholder-assertion", h,
                 "This assertion compares a literal with itself, so it passes whatever the code does. Assert observable behaviour instead.",
                 scope, "error" if len(holders) >= len(real) else "warning")
+        if not real and skipped(test):
+            continue
         if not real:
             unclear = asserts_outside(test) or (None if never_raised(test) else why_unclear(test))
             if unclear is not True:
@@ -1142,7 +1161,7 @@ class Project:
 
     def read(self, rel):
         try:
-            with open(os.path.join(self.root, rel), encoding="utf-8", errors="replace") as fh:
+            with open(os.path.join(self.root, rel), encoding="utf-8-sig", errors="replace") as fh:
                 return fh.read()
         except OSError as error:
             # A named file nobody could read was not audited. Calling it clean

@@ -109,7 +109,8 @@ function createPatterns({ ts, root, files, setupFiles = [], wants }) {
     const imports = new Set();
     const constants = new Map(); // name -> its only value, or null
     const propertyValues = [];
-    let readsDatabaseSetting = false;
+    const settings = new Set(); // the database settings it reads
+    let setsDatabase = false; // `process.env.DATABASE_URL = …`: the file chooses its own
     const visit = (node) => {
       if (ts.isImportDeclaration(node) && isText(node.moduleSpecifier)) imports.add(node.moduleSpecifier.text);
       else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
@@ -117,7 +118,10 @@ function createPatterns({ ts, root, files, setupFiles = [], wants }) {
         if (ts.isCallExpression(node) && nameOf(node.expression) === 'require' && isText(node.arguments[0])) imports.add(node.arguments[0].text);
       } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) constants.set(node.name.text, constants.has(node.name.text) ? null : node.initializer ?? null);
       else if (ts.isPropertyAssignment(node)) propertyValues.push(node);
-      else if (ts.isPropertyAccessExpression(node) && DATABASE_SETTING.test(node.name.text) && lastName(unwrap(node.expression)) === 'env') readsDatabaseSetting = true;
+      else if (ts.isPropertyAccessExpression(node) && DATABASE_SETTING.test(node.name.text) && lastName(unwrap(node.expression)) === 'env') {
+        if (ts.isBinaryExpression(node.parent) && node.parent.left === node && node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) setsDatabase = true;
+        else settings.add(node.name.text);
+      }
       ts.forEachChild(node, visit);
     };
     visit(sf);
@@ -166,7 +170,7 @@ function createPatterns({ ts, root, files, setupFiles = [], wants }) {
             if (!call) return false;
             if (/^(?:it|test|describe|beforeEach|afterEach|beforeAll|afterAll|step|before|after)$/.test(rootName(call.expression))) return false;
             const next = call.parent && ts.isPropertyAccessExpression(call.parent) ? call.parent.name.text : '';
-            if (/^(?:poll|retry|route|waitUntil|evaluate)$/.test(nameOf(call.expression)) || next === 'toPass') return true;
+            if (/^(?:poll|retry|route|waitUntil|evaluate|on|once)$/.test(nameOf(call.expression)) || next === 'toPass') return true;
           }
         }
         return false;
@@ -214,9 +218,12 @@ function createPatterns({ ts, root, files, setupFiles = [], wants }) {
     }
 
     function databaseRule() {
-      const usesDatabase = readsDatabaseSetting || [...imports].some((name) => DATABASE_MODULE.test(name));
+      // `TEST_DATABASE_URL` alone is the arrangement this rule asks for.
+      const testOnly = settings.size > 0 && [...settings].every((name) => /(?:^|_)TEST(?:_|$)/.test(name));
+      const usesDatabase = !testOnly && !setsDatabase && (settings.size > 0 || [...imports].some((name) => DATABASE_MODULE.test(name)));
       // A file that stops unless the database is a test one has done what this rule asks for.
-      const guarded = /\bif\s*\([^)]*(?:test|localhost)[\s\S]{0,200}?\bthrow\b/i.test(text);
+      const guarded = /\bif\s*\([^\n]*(?:test|localhost)[\s\S]{0,200}?\b(?:throw\b|process\.exit\()/i.test(text) ||
+        /\b(?:assert|invariant|expect)[\w.]*\([^\n]*(?:DATABASE|DB_|\burl\b)[^\n]*(?:test|localhost)/i.test(text);
       if (usesDatabase && !guarded) {
         // `e2e/.env`, next to the tests, is a file made for them.
         const besideTests = /(?:^|\/)(?:tests?|e2e)$/.test(path.posix.dirname(rel));
@@ -269,8 +276,9 @@ function createPatterns({ ts, root, files, setupFiles = [], wants }) {
       try {
         findings.push(...readFile(rel, isSetup));
       } catch (error) {
-        if (!error.code) throw error;
-        if (!isSetup) problems.push({ file: rel, message: `cannot read ${rel}: ${error.code}` });
+        if (!error.code && !(error instanceof RangeError)) throw error;
+        if (error instanceof RangeError) problems.push({ file: rel, message: `cannot read ${rel}: its code is nested too deeply` });
+        else if (!isSetup) problems.push({ file: rel, message: `cannot read ${rel}: ${error.code}` });
       }
     }
   }

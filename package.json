@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Finds tests that cannot fail, fail for no reason, or could touch real data. For JavaScript, TypeScript and Python.",
   "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/kanaerulabs/catch-bad-tests.git" },
+  "homepage": "https://github.com/kanaerulabs/catch-bad-tests#readme",
+  "bugs": "https://github.com/kanaerulabs/catch-bad-tests/issues",
   "keywords": [
     "testing",
     "test-quality",

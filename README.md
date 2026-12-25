@@ -37,17 +37,24 @@ npx catch-bad-tests src/billing        # one folder or file
 npx catch-bad-tests --changed          # only tests this branch touched
 ```
 
-It needs Node 20 or later, and Python 3.8 or later if you have Python tests. There is nothing to configure.
+It needs Node 20 or later, and Python 3.8 or later if you have Python tests. There is nothing to configure. It finds tests by the usual names (`cart.test.ts`, `cart_spec.js`, `cart.cy.js`, `test_cart.py`) and folders (`test`, `tests`, `spec`, `__tests__`).
 
 `--changed` is the easiest way to start on an existing project: old tests stay as they are, and new ones have to be able to fail.
 
 ### In GitHub Actions
 
 ```yaml
-- uses: actions/checkout@v7
-  with:
-    fetch-depth: 0          # --changed needs the history
-- run: npx catch-bad-tests@0.1.0 --changed origin/${{ github.base_ref }} --format github
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  tests-can-fail:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0          # --changed needs the history
+      - run: npx catch-bad-tests@0.1.0 --changed origin/${{ github.base_ref }} --format github
 ```
 
 ### With a coding agent
@@ -62,7 +69,7 @@ Add one line to the instructions your agent reads:
 | --- | --- |
 | 0 | Nothing found |
 | 1 | At least one finding |
-| 2 | Something could not be read or parsed, so the result is not complete |
+| 2 | Something could not be read or parsed, or there were no tests to look at, so the result is not complete |
 
 ## What it reports
 
@@ -113,22 +120,22 @@ Give the rule and a reason, on the line, the line above, or anywhere in the test
 
 ## How well it works
 
-**The first three rules.** We ran them over the test suites of 21 public projects, 6,208 test files, in December 2026.
+**The first three rules.** We ran them over the test suites of 21 public projects, 6,235 test files, in December 2026.
 
 | | Test files | Findings | Not judged |
 | --- | --- | --- | --- |
-| JavaScript and TypeScript, 5 projects | 3,352 | 5 | 7 |
-| Python, 16 projects | 2,856 | 528 | 716 |
+| JavaScript and TypeScript, 5 projects | 3,376 | 5 | 7 |
+| Python, 16 projects | 2,859 | 506 | 711 |
 
 We read samples of the findings, not all of them. Most Python ones are tests that call something and check nothing. That is often deliberate, as in "this input is accepted". The rule still reports them, because such a test cannot tell a right answer from a wrong one. If your project does this on purpose, start with `--changed`.
 
-**The other default rules, and `mocked-integration`.** We ran these over 20 public projects, 33,745 test files, in the same month. The projects are partly the same.
+**The other default rules, and `mocked-integration`.** We ran these over 20 public projects, 34,981 test files, in the same month. The projects are partly the same.
 
 | `fixed-wait` | `layout-selector` | `live-database` | `mocked-integration` (off by default) |
 | --- | --- | --- | --- |
-| 188 | 34 | 1 | 219 |
+| 197 | 74 | 0 | 219 |
 
-They only speak up when the file itself shows the problem, so they will miss some. A wait that polls in a loop is left alone, and so is a test that stops unless its database is a test one. In a sample of about 40 that we read, each did what the rule says. Whether that is a mistake is your call: a few of the waits are for an animation, and most of the mocks stand in for a licence check or an audit log.
+None of these projects set off `live-database`, which is what we would expect of well-kept ones. The rules only speak up when the file itself shows the problem, so they will miss some. A wait that polls in a loop is left alone, and so is a test that stops unless its database is a test one. In a sample of about 40 that we read, each did what the rule says. Whether that is a mistake is your call: a few of the waits are for an animation, and most of the mocks stand in for a licence check or an audit log.
 
 What it cannot do:
 

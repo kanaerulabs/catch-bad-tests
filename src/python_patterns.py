@@ -82,7 +82,7 @@ def dotted(node):
 def audit_patterns(rel, text, project, is_setup=False):
     tree = ast.parse(text, filename=rel)
     parents, imports, modules, constants, calls = {}, set(), {}, {}, []
-    reads_setting = False
+    settings, sets_database = set(), False  # the ones it reads; whether it chooses its own
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
             parents[child] = node
@@ -99,11 +99,16 @@ def audit_patterns(rel, text, project, is_setup=False):
         elif isinstance(node, ast.Call):
             calls.append(node)
             if dotted(node.func)[-2:] in (["os", "getenv"], ["environ", "get"]) and node.args and is_text(node.args[0]):
-                reads_setting = reads_setting or bool(DATABASE_SETTING.search(node.args[0].value))
+                if DATABASE_SETTING.search(node.args[0].value):
+                    settings.add(node.args[0].value)
         elif isinstance(node, ast.Subscript) and dotted(node.value)[-1:] == ["environ"]:
             key = getattr(node.slice, "value", node.slice)  # Python 3.8 wraps the index
             key = getattr(key, "value", key)
-            reads_setting = reads_setting or (isinstance(key, str) and bool(DATABASE_SETTING.search(key)))
+            if isinstance(key, str) and DATABASE_SETTING.search(key):
+                if isinstance(node.ctx, ast.Store):
+                    sets_database = True
+                else:
+                    settings.add(key)
     findings = []
 
     def value_of(node):
@@ -174,7 +179,8 @@ def audit_patterns(rel, text, project, is_setup=False):
                 continue
             add("mocked-integration", call, "This is an integration test by its name, and it replaces %s, a part of the project. It passes when the parts no longer fit together. Use the real one, or move it to the unit tests." % target)
 
-    uses_database = reads_setting or bool(imports & DATABASE_MODULES)
+    test_only = bool(settings) and all(re.search(r"(?:^|_)TEST(?:_|$)", name) for name in settings)
+    uses_database = not test_only and not sets_database and (bool(settings) or bool(imports & DATABASE_MODULES))
     guarded = re.search(r"\bif\b[^\n]*(?:test|localhost)[^\n]*:\s*\n?[\s\S]{0,200}?\b(?:raise|pytest\.exit|sys\.exit)\b|\bassert\b[^\n]*(?:DATABASE|DB_|db_url|database_url)[^\n]*(?:test|localhost)|\bassert\b[^\n]*(?:test|localhost)[^\n]*(?:DATABASE|DB_|db_url|database_url)", text, re.I)
     for call in calls:
         chain = dotted(call.func)
