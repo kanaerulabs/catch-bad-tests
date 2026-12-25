@@ -1275,7 +1275,7 @@ if __name__ == "__main__":
     # The audit follows calls recursively. Deep suites (Django's) need more
     # stack than the main thread's default.
     sys.setrecursionlimit(20000)
-    threading.stack_size(256 * 1024 * 1024)
+    threading.stack_size(255 * 1024 * 1024)  # Windows takes less than 256 MiB
     worker = threading.Thread(target=main)
     worker.start()
     worker.join()
