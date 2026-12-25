@@ -1,0 +1,33 @@
+name: Try the npm version
+
+# Run by hand after a release: installs the package from npm on a clean machine
+# and checks that it finds a JavaScript and a Python test that cannot fail.
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  npx:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npx --yes catch-bad-tests --version
+      - name: Finds both tests that cannot fail
+        run: |
+          echo "test('adds', () => { sum(1, 2); });" > sum.test.js
+          printf 'def test_total():\n    total = 1 + 1\n' > test_total.py
+          status=0; npx --yes catch-bad-tests > found.txt || status=$?
+          cat found.txt
+          test "$status" = 1
+          grep -q "sum.test.js:1  zero-assertion" found.txt
+          grep -q "test_total.py:1  zero-assertion" found.txt
